@@ -799,6 +799,12 @@ impl WindowState {
             }
             surface.commit();
 
+            // The size is for this image alone: the next commit, which can be that of a named
+            // cursor, takes it back unless it brings its own.
+            if let Some(viewport) = data.viewport() {
+                viewport.set_destination(-1, -1);
+            }
+
             let serial = pointer
                 .pointer()
                 .data::<WinitPointerData>()
