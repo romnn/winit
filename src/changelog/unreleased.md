@@ -48,3 +48,4 @@ changelog entry.
 
 - On Wayland, take the fine steps of a wheel, as parts of a `MouseScrollDelta::LineDelta`.
 - On X11, mouse scroll button events no longer cause duplicated `WindowEvent::MouseWheel` events.
+- On Windows, report `TouchPhase::Cancelled` when the system takes a touch away, and end each touch once.

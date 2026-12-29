@@ -2,8 +2,8 @@
 
 mod runner;
 
-use std::cell::Cell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle, RawHandle};
@@ -35,7 +35,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::Input::Pointer::{
-    POINTER_FLAG_DOWN, POINTER_FLAG_UP, POINTER_FLAG_UPDATE,
+    POINTER_FLAG_CANCELED, POINTER_FLAG_DOWN, POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_INFO,
 };
 use windows_sys::Win32::UI::Input::Touch::{
     CloseTouchInputHandle, GetTouchInputInfo, TOUCHEVENTF_DOWN, TOUCHEVENTF_MOVE, TOUCHEVENTF_UP,
@@ -47,20 +47,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetMenu, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
     RegisterClassExW, RegisterWindowMessageA, SetCursor, SetWindowPos, TranslateMessage,
     CREATESTRUCTW, GIDC_ARRIVAL, GIDC_REMOVAL, GWL_STYLE, GWL_USERDATA, HTCAPTION, HTCLIENT,
-    MINMAXINFO, MNC_CLOSE, MSG, MWMO_INPUTAVAILABLE, NCCALCSIZE_PARAMS, PM_REMOVE, PT_PEN,
-    PT_TOUCH, QS_ALLINPUT, RI_MOUSE_HWHEEL, RI_MOUSE_WHEEL, SC_MINIMIZE, SC_RESTORE,
-    SIZE_MAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WHEEL_DELTA, WINDOWPOS,
-    WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT,
-    WMSZ_TOPRIGHT, WM_CAPTURECHANGED, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED,
-    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_KEYDOWN,
-    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MENUCHAR, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WM_POINTERDOWN, WM_POINTERUP,
-    WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE,
-    WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TOUCH, WM_WINDOWPOSCHANGED,
-    WM_WINDOWPOSCHANGING, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP, WS_VISIBLE,
+    MINMAXINFO, MNC_CLOSE, MSG, MWMO_INPUTAVAILABLE, NCCALCSIZE_PARAMS, PM_REMOVE,
+    POINTER_MESSAGE_FLAG_CANCELED, PT_PEN, PT_TOUCH, QS_ALLINPUT, RI_MOUSE_HWHEEL, RI_MOUSE_WHEEL,
+    SC_MINIMIZE, SC_RESTORE, SIZE_MAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    WHEEL_DELTA, WINDOWPOS, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT,
+    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WM_CAPTURECHANGED, WM_CLOSE, WM_CREATE, WM_DESTROY,
+    WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_INPUT,
+    WM_INPUT_DEVICE_CHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MENUCHAR, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT,
+    WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SIZING, WM_SYSCOMMAND,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TOUCH, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+    WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::dpi::{PhysicalPosition, PhysicalSize};
@@ -122,11 +123,52 @@ pub(crate) struct WindowData {
     pub _file_drop_handler: Option<FileDropHandler>,
     pub userdata_removed: Cell<bool>,
     pub recurse_depth: Cell<u32>,
+    /// The contacts of `WM_POINTER*` messages that are down, and where each was last.
+    pub contacts: RefCell<HashMap<u32, PhysicalPosition<f64>>>,
 }
 
 impl WindowData {
     fn send_event(&self, event: Event<UserEventPlaceholder>) {
         self.event_loop_runner.send_event(event);
+    }
+
+    /// Sends what a contact does while it is down.
+    ///
+    /// It ends once, whichever message says so first. That is where it was last if its `location`
+    /// is not known any more, as when its device is gone.
+    fn send_touch(
+        &self,
+        window: HWND,
+        id: u32,
+        phase: TouchPhase,
+        location: Option<PhysicalPosition<f64>>,
+        force: Option<Force>,
+    ) {
+        let mut contacts = self.contacts.borrow_mut();
+        let last = match phase {
+            TouchPhase::Started => location,
+            TouchPhase::Moved => contacts.get(&id).and(location),
+            TouchPhase::Ended | TouchPhase::Cancelled => contacts.remove(&id),
+        };
+        let Some(location) = last.map(|last| location.unwrap_or(last)) else {
+            return;
+        };
+        if matches!(phase, TouchPhase::Started | TouchPhase::Moved) {
+            contacts.insert(id, location);
+        }
+        // The event can lead back here.
+        drop(contacts);
+
+        self.send_event(Event::WindowEvent {
+            window_id: RootWindowId(WindowId(window)),
+            event: WindowEvent::Touch(Touch {
+                phase,
+                location,
+                force,
+                id: id as u64,
+                device_id: DEVICE_ID,
+            }),
+        });
     }
 
     fn window_state_lock(&self) -> MutexGuard<'_, WindowState> {
@@ -989,6 +1031,91 @@ unsafe fn release_mouse(mut window_state: MutexGuard<'_, WindowState>) {
         drop(window_state);
         unsafe { ReleaseCapture() };
     }
+}
+
+/// Returns what a pointer did since its last message, together with the others of its frame, unless
+/// that is gone.
+fn pointer_frame(
+    pointer_id: u32,
+    GetPointerFrameInfoHistory: util::GetPointerFrameInfoHistory,
+) -> Option<Vec<POINTER_INFO>> {
+    let mut entries_count = 0u32;
+    let mut pointers_count = 0u32;
+    if unsafe {
+        GetPointerFrameInfoHistory(
+            pointer_id,
+            &mut entries_count,
+            &mut pointers_count,
+            ptr::null_mut(),
+        )
+    } == false.into()
+    {
+        return None;
+    }
+
+    let pointer_info_count = (entries_count * pointers_count) as usize;
+    let mut pointer_infos = Vec::with_capacity(pointer_info_count);
+    if unsafe {
+        GetPointerFrameInfoHistory(
+            pointer_id,
+            &mut entries_count,
+            &mut pointers_count,
+            pointer_infos.as_mut_ptr(),
+        )
+    } == false.into()
+    {
+        return None;
+    }
+    unsafe { pointer_infos.set_len(pointer_info_count) };
+    Some(pointer_infos)
+}
+
+/// Returns where a pointer is in the client area of `window`, unless its device is gone.
+fn pointer_location(
+    window: HWND,
+    pointer_info: &POINTER_INFO,
+    GetPointerDeviceRects: util::GetPointerDeviceRects,
+) -> Option<PhysicalPosition<f64>> {
+    let mut device_rect = mem::MaybeUninit::uninit();
+    let mut display_rect = mem::MaybeUninit::uninit();
+
+    if unsafe {
+        GetPointerDeviceRects(
+            pointer_info.sourceDevice,
+            device_rect.as_mut_ptr(),
+            display_rect.as_mut_ptr(),
+        )
+    } == false.into()
+    {
+        return None;
+    }
+
+    let device_rect = unsafe { device_rect.assume_init() };
+    let display_rect = unsafe { display_rect.assume_init() };
+
+    // For the most precise himetric to pixel conversion we calculate the ratio
+    // between the resolution of the display device (pixel) and
+    // the touch device (himetric).
+    let himetric_to_pixel_ratio_x = (display_rect.right - display_rect.left) as f64
+        / (device_rect.right - device_rect.left) as f64;
+    let himetric_to_pixel_ratio_y = (display_rect.bottom - display_rect.top) as f64
+        / (device_rect.bottom - device_rect.top) as f64;
+
+    // ptHimetricLocation's origin is 0,0 even on multi-monitor setups.
+    // On multi-monitor setups we need to translate the himetric location to the
+    // rect of the display device it's attached to.
+    let x = display_rect.left as f64
+        + pointer_info.ptHimetricLocation.x as f64 * himetric_to_pixel_ratio_x;
+    let y = display_rect.top as f64
+        + pointer_info.ptHimetricLocation.y as f64 * himetric_to_pixel_ratio_y;
+
+    let mut location = POINT { x: x.floor() as i32, y: y.floor() as i32 };
+
+    if unsafe { ScreenToClient(window, &mut location) } == false.into() {
+        return None;
+    }
+
+    Some(PhysicalPosition::new(location.x as f64 + x.fract(), location.y as f64 + y.fract()))
 }
 
 fn normalize_pointer_pressure(pressure: u32) -> Option<Force> {
@@ -1993,79 +2120,38 @@ unsafe fn public_window_callback_inner(
                 *util::GET_POINTER_DEVICE_RECTS,
             ) {
                 let pointer_id = super::loword(wparam as u32) as u32;
-                let mut entries_count = 0u32;
-                let mut pointers_count = 0u32;
-                if unsafe {
-                    GetPointerFrameInfoHistory(
-                        pointer_id,
-                        &mut entries_count,
-                        &mut pointers_count,
-                        ptr::null_mut(),
-                    )
-                } == false.into()
-                {
+                let Some(pointer_infos) = pointer_frame(pointer_id, GetPointerFrameInfoHistory)
+                else {
+                    // As when its device is gone. The message still says how a contact ended.
+                    let flags = super::hiword(wparam as u32) as u32;
+                    let ended = if util::has_flag(flags, POINTER_MESSAGE_FLAG_CANCELED) {
+                        Some(TouchPhase::Cancelled)
+                    } else {
+                        (msg == WM_POINTERUP).then_some(TouchPhase::Ended)
+                    };
+                    if let Some(phase) = ended {
+                        userdata.send_touch(window, pointer_id, phase, None, None);
+                    }
                     result = ProcResult::Value(0);
                     return;
-                }
-
-                let pointer_info_count = (entries_count * pointers_count) as usize;
-                let mut pointer_infos = Vec::with_capacity(pointer_info_count);
-                if unsafe {
-                    GetPointerFrameInfoHistory(
-                        pointer_id,
-                        &mut entries_count,
-                        &mut pointers_count,
-                        pointer_infos.as_mut_ptr(),
-                    )
-                } == false.into()
-                {
-                    result = ProcResult::Value(0);
-                    return;
-                }
-                unsafe { pointer_infos.set_len(pointer_info_count) };
+                };
 
                 // https://docs.microsoft.com/en-us/windows/desktop/api/winuser/nf-winuser-getpointerframeinfohistory
                 // The information retrieved appears in reverse chronological order, with the most
                 // recent entry in the first row of the returned array
                 for pointer_info in pointer_infos.iter().rev() {
-                    let mut device_rect = mem::MaybeUninit::uninit();
-                    let mut display_rect = mem::MaybeUninit::uninit();
-
-                    if unsafe {
-                        GetPointerDeviceRects(
-                            pointer_info.sourceDevice,
-                            device_rect.as_mut_ptr(),
-                            display_rect.as_mut_ptr(),
-                        )
-                    } == false.into()
+                    let phase = if util::has_flag(pointer_info.pointerFlags, POINTER_FLAG_CANCELED)
                     {
+                        TouchPhase::Cancelled
+                    } else if util::has_flag(pointer_info.pointerFlags, POINTER_FLAG_DOWN) {
+                        TouchPhase::Started
+                    } else if util::has_flag(pointer_info.pointerFlags, POINTER_FLAG_UP) {
+                        TouchPhase::Ended
+                    } else if util::has_flag(pointer_info.pointerFlags, POINTER_FLAG_UPDATE) {
+                        TouchPhase::Moved
+                    } else {
                         continue;
-                    }
-
-                    let device_rect = unsafe { device_rect.assume_init() };
-                    let display_rect = unsafe { display_rect.assume_init() };
-
-                    // For the most precise himetric to pixel conversion we calculate the ratio
-                    // between the resolution of the display device (pixel) and
-                    // the touch device (himetric).
-                    let himetric_to_pixel_ratio_x = (display_rect.right - display_rect.left) as f64
-                        / (device_rect.right - device_rect.left) as f64;
-                    let himetric_to_pixel_ratio_y = (display_rect.bottom - display_rect.top) as f64
-                        / (device_rect.bottom - device_rect.top) as f64;
-
-                    // ptHimetricLocation's origin is 0,0 even on multi-monitor setups.
-                    // On multi-monitor setups we need to translate the himetric location to the
-                    // rect of the display device it's attached to.
-                    let x = display_rect.left as f64
-                        + pointer_info.ptHimetricLocation.x as f64 * himetric_to_pixel_ratio_x;
-                    let y = display_rect.top as f64
-                        + pointer_info.ptHimetricLocation.y as f64 * himetric_to_pixel_ratio_y;
-
-                    let mut location = POINT { x: x.floor() as i32, y: y.floor() as i32 };
-
-                    if unsafe { ScreenToClient(window, &mut location) } == false.into() {
-                        continue;
-                    }
+                    };
 
                     let force = match pointer_info.pointerType {
                         PT_TOUCH => {
@@ -2100,32 +2186,19 @@ unsafe fn public_window_callback_inner(
                         _ => None,
                     };
 
-                    let x = location.x as f64 + x.fract();
-                    let y = location.y as f64 + y.fract();
-                    let location = PhysicalPosition::new(x, y);
-                    userdata.send_event(Event::WindowEvent {
-                        window_id: RootWindowId(WindowId(window)),
-                        event: WindowEvent::Touch(Touch {
-                            phase: if util::has_flag(pointer_info.pointerFlags, POINTER_FLAG_DOWN) {
-                                TouchPhase::Started
-                            } else if util::has_flag(pointer_info.pointerFlags, POINTER_FLAG_UP) {
-                                TouchPhase::Ended
-                            } else if util::has_flag(pointer_info.pointerFlags, POINTER_FLAG_UPDATE)
-                            {
-                                TouchPhase::Moved
-                            } else {
-                                continue;
-                            },
-                            location,
-                            force,
-                            id: pointer_info.pointerId as u64,
-                            device_id: DEVICE_ID,
-                        }),
-                    });
+                    let location = pointer_location(window, pointer_info, GetPointerDeviceRects);
+                    userdata.send_touch(window, pointer_info.pointerId, phase, location, force);
                 }
 
                 unsafe { SkipPointerFrameMessages(pointer_id) };
             }
+            result = ProcResult::Value(0);
+        },
+
+        // The pointer goes on elsewhere, which usually is the last that is heard of it here.
+        WM_POINTERCAPTURECHANGED => {
+            let id = super::loword(wparam as u32) as u32;
+            userdata.send_touch(window, id, TouchPhase::Cancelled, None, None);
             result = ProcResult::Value(0);
         },
 
