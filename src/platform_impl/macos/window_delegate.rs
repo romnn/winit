@@ -1030,7 +1030,9 @@ impl WindowDelegate {
         // "outer" resize increments, hence we set "inner" ones here.
         // ("outer" in macOS being just resizeIncrements, and "inner" - contentResizeIncrements)
         // This is consistent with X11 size hints behavior
-        self.window().setContentResizeIncrements(size);
+        if self.resize_increments().is_some() {
+            self.window().setContentResizeIncrements(size);
+        }
     }
 
     #[inline]

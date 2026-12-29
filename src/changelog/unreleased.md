@@ -52,6 +52,7 @@ changelog entry.
 
 ### Fixed
 
+- On macOS, a drag of the window no longer drops an aspect ratio that the application has set.
 - On Wayland, take the fine steps of a wheel, as parts of a `MouseScrollDelta::LineDelta`.
 - On X11, mouse scroll button events no longer cause duplicated `WindowEvent::MouseWheel` events.
 - On Windows, report `TouchPhase::Cancelled` when the system takes a touch away, and end each touch once.
