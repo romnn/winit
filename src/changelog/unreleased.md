@@ -47,3 +47,4 @@ changelog entry.
 ### Fixed
 
 - On Wayland, take the fine steps of a wheel, as parts of a `MouseScrollDelta::LineDelta`.
+- On X11, mouse scroll button events no longer cause duplicated `WindowEvent::MouseWheel` events.
