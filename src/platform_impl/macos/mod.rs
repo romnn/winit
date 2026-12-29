@@ -27,9 +27,10 @@ pub(crate) use self::window::WindowId;
 pub(crate) use self::window_delegate::PlatformSpecificWindowAttributes;
 use crate::event::DeviceId as RootDeviceId;
 
-pub(crate) use self::cursor::CustomCursor as PlatformCustomCursor;
+pub(crate) use self::cursor::{
+    CustomCursor as PlatformCustomCursor, CustomCursorSource as PlatformCustomCursorSource,
+};
 pub(crate) use self::window::Window;
-pub(crate) use crate::cursor::OnlyCursorImageSource as PlatformCustomCursorSource;
 pub(crate) use crate::icon::NoIcon as PlatformIcon;
 pub(crate) use crate::platform_impl::Fullscreen;
 

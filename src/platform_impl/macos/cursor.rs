@@ -11,8 +11,28 @@ use objc2_foundation::{
     NSString,
 };
 
-use crate::cursor::{CursorImage, OnlyCursorImageSource};
+use crate::cursor::{BadImage, CursorImage};
 use crate::window::CursorIcon;
+
+#[derive(Debug)]
+pub(crate) struct CustomCursorSource {
+    image: CursorImage,
+    /// How many pixels the image has for each point.
+    pub(crate) scale_factor: f64,
+}
+
+impl CustomCursorSource {
+    pub(crate) fn from_rgba(
+        rgba: Vec<u8>,
+        width: u16,
+        height: u16,
+        hotspot_x: u16,
+        hotspot_y: u16,
+    ) -> Result<Self, BadImage> {
+        let image = CursorImage::from_rgba(rgba, width, height, hotspot_x, hotspot_y)?;
+        Ok(Self { image, scale_factor: 1.0 })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CustomCursor(pub(crate) Retained<NSCursor>);
@@ -23,12 +43,12 @@ unsafe impl Send for CustomCursor {}
 unsafe impl Sync for CustomCursor {}
 
 impl CustomCursor {
-    pub(crate) fn new(cursor: OnlyCursorImageSource) -> CustomCursor {
-        Self(cursor_from_image(&cursor.0))
+    pub(crate) fn new(source: CustomCursorSource) -> CustomCursor {
+        Self(cursor_from_image(&source.image, source.scale_factor))
     }
 }
 
-pub(crate) fn cursor_from_image(cursor: &CursorImage) -> Retained<NSCursor> {
+pub(crate) fn cursor_from_image(cursor: &CursorImage, scale_factor: f64) -> Retained<NSCursor> {
     let width = cursor.width;
     let height = cursor.height;
 
@@ -50,12 +70,14 @@ pub(crate) fn cursor_from_image(cursor: &CursorImage) -> Retained<NSCursor> {
     let bitmap_data = unsafe { slice::from_raw_parts_mut(bitmap.bitmapData(), cursor.rgba.len()) };
     bitmap_data.copy_from_slice(&cursor.rgba);
 
-    let image = unsafe {
-        NSImage::initWithSize(NSImage::alloc(), NSSize::new(width.into(), height.into()))
-    };
+    // AppKit wants the size and the hot spot in points, and draws the bitmap with all its pixels.
+    let points = |pixels: u16| f64::from(pixels) / scale_factor;
+
+    let size = NSSize::new(points(width), points(height));
+    let image = unsafe { NSImage::initWithSize(NSImage::alloc(), size) };
     unsafe { image.addRepresentation(&bitmap) };
 
-    let hotspot = NSPoint::new(cursor.hotspot_x as f64, cursor.hotspot_y as f64);
+    let hotspot = NSPoint::new(points(cursor.hotspot_x), points(cursor.hotspot_y));
 
     NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, hotspot)
 }

@@ -87,6 +87,7 @@ use std::os::raw::c_void;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use crate::cursor::CustomCursorSource;
 use crate::event_loop::{ActiveEventLoop, EventLoopBuilder};
 use crate::monitor::MonitorHandle;
 use crate::window::{Window, WindowAttributes};
@@ -507,6 +508,23 @@ impl ActiveEventLoopExtMacOS for ActiveEventLoop {
 
     fn allows_automatic_window_tabbing(&self) -> bool {
         self.p.allows_automatic_window_tabbing()
+    }
+}
+
+/// Additional methods on [`CustomCursorSource`] that are specific to macOS.
+pub trait CustomCursorSourceExtMacOS {
+    /// Sets how many pixels the image and its hot spot have for each point, which is 1 by default.
+    ///
+    /// With the [scale factor] of the window, each pixel of the image is one of the display.
+    ///
+    /// [scale factor]: crate::window::Window::scale_factor
+    fn with_scale_factor(self, scale_factor: f64) -> Self;
+}
+
+impl CustomCursorSourceExtMacOS for CustomCursorSource {
+    fn with_scale_factor(mut self, scale_factor: f64) -> Self {
+        self.inner.scale_factor = scale_factor;
+        self
     }
 }
 
