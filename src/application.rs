@@ -1,6 +1,6 @@
 //! End user application handling.
 
-use crate::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
+use crate::event::{DeviceEvent, DeviceId, DropEvent, StartCause, WindowEvent};
 use crate::event_loop::ActiveEventLoop;
 use crate::window::WindowId;
 
@@ -96,6 +96,16 @@ pub trait ApplicationHandler<T: 'static = ()> {
         window_id: WindowId,
         event: WindowEvent,
     );
+
+    /// On X11, reports the drop immediately and the file list when it becomes available.
+    /// By default each local file produces a [`WindowEvent::DroppedFile`].
+    fn file_drop(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: DropEvent) {
+        if let DropEvent::Files(_, Some(entries)) = event {
+            for path in entries.into_iter().flatten() {
+                self.window_event(event_loop, window_id, WindowEvent::DroppedFile(path));
+            }
+        }
+    }
 
     /// Emitted when the OS sends an event to a device.
     fn device_event(
@@ -251,6 +261,11 @@ impl<A: ?Sized + ApplicationHandler<T>, T: 'static> ApplicationHandler<T> for &m
     }
 
     #[inline]
+    fn file_drop(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: DropEvent) {
+        (**self).file_drop(event_loop, window_id, event);
+    }
+
+    #[inline]
     fn device_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -305,6 +320,11 @@ impl<A: ?Sized + ApplicationHandler<T>, T: 'static> ApplicationHandler<T> for Bo
         event: WindowEvent,
     ) {
         (**self).window_event(event_loop, window_id, event);
+    }
+
+    #[inline]
+    fn file_drop(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: DropEvent) {
+        (**self).file_drop(event_loop, window_id, event);
     }
 
     #[inline]

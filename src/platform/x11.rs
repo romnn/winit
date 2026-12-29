@@ -8,6 +8,8 @@ use crate::window::{Window, WindowAttributes};
 
 use crate::dpi::Size;
 
+pub use crate::platform_impl::x11::uri_list_entries;
+
 /// X window type. Maps directly to
 /// [`_NET_WM_WINDOW_TYPE`](https://specifications.freedesktop.org/wm-spec/wm-spec-1.5.html).
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Hash)]

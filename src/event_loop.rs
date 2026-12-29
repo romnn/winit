@@ -640,6 +640,7 @@ pub(crate) fn dispatch_event_for_app<T: 'static, A: ApplicationHandler<T>>(
     match event {
         Event::NewEvents(cause) => app.new_events(event_loop, cause),
         Event::WindowEvent { window_id, event } => app.window_event(event_loop, window_id, event),
+        Event::FileDrop { window_id, event } => app.file_drop(event_loop, window_id, event),
         Event::DeviceEvent { device_id, event } => app.device_event(event_loop, device_id, event),
         Event::UserEvent(event) => app.user_event(event_loop, event),
         Event::Suspended => app.suspended(event_loop),

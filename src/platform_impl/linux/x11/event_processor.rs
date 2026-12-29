@@ -449,9 +449,7 @@ impl EventProcessor {
             return;
         }
 
-        self.dnd.client_message(&wt.xconn, xev, |window, event| {
-            callback(&self.target, Event::WindowEvent { window_id: mkwid(window), event });
-        });
+        self.dnd.client_message(&wt.xconn, xev, |event| callback(&self.target, event));
     }
 
     fn selection_notify<T: 'static, F>(&mut self, xev: &XSelectionEvent, mut callback: F)
@@ -460,9 +458,7 @@ impl EventProcessor {
     {
         let wt = Self::window_target(&self.target);
         wt.xconn.set_timestamp(xev.time as xproto::Timestamp);
-        self.dnd.selection_notify(&wt.xconn, xev, |window, event| {
-            callback(&self.target, Event::WindowEvent { window_id: mkwid(window), event });
-        });
+        self.dnd.selection_notify(&wt.xconn, xev, |event| callback(&self.target, event));
     }
 
     fn configure_notify<T: 'static, F>(&self, xev: &XConfigureEvent, mut callback: F)

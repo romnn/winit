@@ -69,6 +69,9 @@ pub enum Event<T: 'static> {
     /// [`ApplicationHandler::window_event`]: crate::application::ApplicationHandler::window_event
     WindowEvent { window_id: WindowId, event: WindowEvent },
 
+    /// See [`ApplicationHandler::file_drop`](crate::application::ApplicationHandler::file_drop).
+    FileDrop { window_id: WindowId, event: DropEvent },
+
     /// See [`ApplicationHandler::device_event`] for details.
     ///
     /// [`ApplicationHandler::device_event`]: crate::application::ApplicationHandler::device_event
@@ -112,6 +115,7 @@ impl<T> Event<T> {
         match self {
             UserEvent(_) => Err(self),
             WindowEvent { window_id, event } => Ok(WindowEvent { window_id, event }),
+            FileDrop { window_id, event } => Ok(FileDrop { window_id, event }),
             DeviceEvent { device_id, event } => Ok(DeviceEvent { device_id, event }),
             NewEvents(cause) => Ok(NewEvents(cause)),
             AboutToWait => Ok(AboutToWait),
@@ -147,6 +151,19 @@ pub enum StartCause {
     Init,
 }
 
+/// A local file or the original bytes of an entry that did not name one.
+pub type DropEntry = Result<PathBuf, Vec<u8>>;
+
+/// The two events of one file drop share an ID until its list arrives.
+/// Lists for different drops can arrive out of order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropEvent {
+    /// The user released the files over this window.
+    Began(u32),
+    /// The list in order, or `None` if the selection could not be read.
+    Files(u32, Option<Vec<DropEntry>>),
+}
+
 /// Describes an event from a [`Window`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowEvent {
@@ -180,16 +197,8 @@ pub enum WindowEvent {
     ///
     /// ## Platform-specific
     ///
-    /// - **X11:** In a `text/uri-list` drop, local `file:` URIs produce this event and other
-    ///   entries produce [`DroppedFileRejected`](Self::DroppedFileRejected).
+    /// - **X11:** See [`file_drop`](crate::application::ApplicationHandler::file_drop).
     DroppedFile(PathBuf),
-
-    /// A dropped entry could not be converted to a local file path.
-    ///
-    /// On X11, this contains the original bytes of the `text/uri-list` entry without
-    /// its line ending, even if the entry looks like an absolute path.
-    /// Other platforms do not emit this event.
-    DroppedFileRejected(Vec<u8>),
 
     /// A file is being hovered over the window.
     ///
@@ -1050,6 +1059,7 @@ mod tests {
                 x(LoopExiting);
                 x(Suspended);
                 x(Resumed);
+                x(FileDrop { window_id: wid, event: event::DropEvent::Began(1) });
 
                 // Window events.
                 let with_window_event = |wev| x(WindowEvent { window_id: wid, event: wev });
@@ -1060,7 +1070,6 @@ mod tests {
                 with_window_event(Moved((0, 0).into()));
                 with_window_event(Resized((0, 0).into()));
                 with_window_event(DroppedFile("x.txt".into()));
-                with_window_event(DroppedFileRejected(b"/x.txt".to_vec()));
                 with_window_event(HoveredFile("x.txt".into()));
                 with_window_event(HoveredFileCancelled);
                 with_window_event(Ime(Enabled));

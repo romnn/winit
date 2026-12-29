@@ -51,6 +51,7 @@ mod xsettings;
 pub use util::CustomCursor;
 
 use atoms::*;
+pub use dnd::uri_list_entries;
 use dnd::Dnd;
 use event_processor::{EventProcessor, MAX_MOD_REPLAY_LEN};
 use ime::{Ime, ImeCreationError, ImeReceiver, ImeRequest, ImeSender};
@@ -457,7 +458,8 @@ impl<T: 'static> EventLoop<T> {
                 },
             };
 
-            min_timeout(control_flow_timeout, timeout)
+            let timeout = min_timeout(control_flow_timeout, timeout);
+            min_timeout(self.event_processor.dnd.timeout(start), timeout)
         };
 
         self.state.x11_readiness = Readiness::EMPTY;
@@ -516,6 +518,9 @@ impl<T: 'static> EventLoop<T> {
 
         // Process all pending events
         self.drain_events(callback);
+        let target = &self.event_processor.target;
+        let wt = EventProcessor::window_target(target);
+        self.event_processor.dnd.expire(&wt.xconn, |event| callback(event, target));
 
         // Empty activation tokens.
         while let Ok((window_id, serial)) = self.activation_receiver.try_recv() {
