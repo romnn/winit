@@ -413,6 +413,13 @@ impl WindowState {
         }
     }
 
+    /// Whether the compositor said last that nobody sees the window.
+    pub fn is_suspended(&self) -> bool {
+        self.last_configure
+            .as_ref()
+            .is_some_and(|configure| configure.state.contains(XdgWindowState::SUSPENDED))
+    }
+
     /// Compute the bounds for the inner size of the surface.
     fn inner_size_bounds(
         &self,

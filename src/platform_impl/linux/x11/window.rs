@@ -51,6 +51,8 @@ pub struct SharedState {
     // Whether the window manager says that the window is fullscreen. It decides alone for a window
     // that asked for `Borderless(None)`, or for nothing, and `fullscreen` is `None` then.
     pub(crate) is_wm_fullscreen: bool,
+    // Whether the window manager says that the window is minimized.
+    pub(crate) is_wm_minimized: bool,
     // Set when application calls `set_fullscreen` when window is not visible
     pub(crate) desired_fullscreen: Option<Option<Fullscreen>>,
     // Used to restore position after exiting fullscreen
@@ -95,6 +97,7 @@ impl SharedState {
             dpi_adjusted: None,
             fullscreen: None,
             is_wm_fullscreen: false,
+            is_wm_minimized: false,
             desired_fullscreen: None,
             restore_position: None,
             desktop_video_mode: None,
@@ -840,24 +843,31 @@ impl UnownedWindow {
     }
 
     // Called by EventProcessor when `_NET_WM_STATE` changed
-    pub(crate) fn wm_state_changed(&self) {
+    //
+    // Returns whether the window is minimized, if that is new. A compositor keeps a minimized
+    // window visible for the server, so only the window manager tells.
+    pub(crate) fn wm_state_changed(&self) -> Option<bool> {
         let atoms = self.xconn.atoms();
         let state = self.xconn.get_property::<xproto::Atom>(
             self.xwindow,
             atoms[_NET_WM_STATE],
             xproto::AtomEnum::ATOM.into(),
         );
-        let is_fullscreen = match state {
-            Ok(state) => state.contains(&atoms[_NET_WM_STATE_FULLSCREEN]),
+        let state = match state {
+            Ok(state) => state,
             // There is no such property.
-            Err(err) if err.is_actual_property_type(x11rb::NONE) => false,
+            Err(err) if err.is_actual_property_type(x11rb::NONE) => Vec::new(),
             Err(err) => {
                 warn!("Failed to read the state of a window: {err}");
-                return;
+                return None;
             },
         };
 
-        self.shared_state_lock().is_wm_fullscreen = is_fullscreen;
+        let is_minimized = state.contains(&atoms[_NET_WM_STATE_HIDDEN]);
+        let mut shared_state = self.shared_state_lock();
+        shared_state.is_wm_fullscreen = state.contains(&atoms[_NET_WM_STATE_FULLSCREEN]);
+        let was_minimized = replace(&mut shared_state.is_wm_minimized, is_minimized);
+        (was_minimized != is_minimized).then_some(is_minimized)
     }
 
     // Called by EventProcessor when a VisibilityNotify event is received

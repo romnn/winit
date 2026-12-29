@@ -857,7 +857,15 @@ impl EventProcessor {
         }
 
         if atom == atoms[_NET_WM_STATE] {
-            self.with_window(xev.window as xproto::Window, |window| window.wm_state_changed());
+            let xwindow = xev.window as xproto::Window;
+            let minimized = self.with_window(xwindow, |window| window.wm_state_changed());
+            if let Some(is_minimized) = minimized.flatten() {
+                let event = Event::WindowEvent {
+                    window_id: mkwid(xwindow),
+                    event: WindowEvent::Occluded(is_minimized),
+                };
+                callback(&self.target, event);
+            }
         }
     }
 

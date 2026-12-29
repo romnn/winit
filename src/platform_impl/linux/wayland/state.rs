@@ -10,6 +10,7 @@ use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::wl_output::WlOutput;
 use sctk::reexports::client::protocol::wl_surface::WlSurface;
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
+use sctk::reexports::csd_frame::WindowState as XdgWindowState;
 
 use sctk::compositor::{CompositorHandler, CompositorState};
 use sctk::output::{OutputHandler, OutputState};
@@ -23,6 +24,7 @@ use sctk::shm::slot::SlotPool;
 use sctk::shm::{Shm, ShmHandler};
 use sctk::subcompositor::SubcompositorState;
 
+use crate::event::WindowEvent;
 use crate::platform_impl::wayland::event_loop::sink::EventSink;
 use crate::platform_impl::wayland::output::MonitorHandle;
 use crate::platform_impl::wayland::seat::{
@@ -282,15 +284,20 @@ impl WindowHandler for WinitState {
             self.window_compositor_updates.len() - 1
         };
 
+        let window_state =
+            self.windows.get_mut().get_mut(&window_id).expect("got configure for dead window.");
+        let mut window_state = window_state.lock().unwrap();
+
+        // The compositor says so when nobody sees the window, such as while it is minimized.
+        let is_suspended = configure.state.contains(XdgWindowState::SUSPENDED);
+        if window_state.is_suspended() != is_suspended {
+            self.events_sink.push_window_event(WindowEvent::Occluded(is_suspended), window_id);
+        }
+
         // Populate the configure to the window.
-        self.window_compositor_updates[pos].resized |= self
-            .windows
-            .get_mut()
-            .get_mut(&window_id)
-            .expect("got configure for dead window.")
-            .lock()
-            .unwrap()
-            .configure(configure, &self.shm, &self.subcompositor_state);
+        self.window_compositor_updates[pos].resized |=
+            window_state.configure(configure, &self.shm, &self.subcompositor_state);
+        drop(window_state);
 
         // NOTE: configure demands wl_surface::commit, however winit doesn't commit on behalf of the
         // users, since it can break a lot of things, thus it'll ask users to redraw instead.
