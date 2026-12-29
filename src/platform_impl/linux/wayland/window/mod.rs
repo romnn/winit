@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use sctk::reexports::client::protocol::wl_display::WlDisplay;
 use sctk::reexports::client::protocol::wl_surface::WlSurface;
@@ -541,6 +541,21 @@ impl Window {
         let xdg_activation_token = xdg_activation.get_activation_token(&self.queue_handle, data);
         xdg_activation_token.set_surface(&surface);
         xdg_activation_token.commit();
+    }
+
+    pub fn activate_for_click_in(&self, clicked: &Self) {
+        let Some(xdg_activation) = self.xdg_activation.as_ref() else {
+            warn!("`activate_for_click_in` isn't supported");
+            return;
+        };
+
+        let data = XdgActivationTokenData::Attention((self.surface().clone(), Weak::new()));
+        let token = xdg_activation.get_activation_token(&self.queue_handle, data);
+        if let Some(press) = clicked.window_state.lock().unwrap().last_press.take() {
+            token.set_serial(press.serial, &press.seat);
+        }
+        token.set_surface(clicked.surface());
+        token.commit();
     }
 
     pub fn request_activation_token(&self) -> Result<AsyncRequestSerial, NotSupportedError> {

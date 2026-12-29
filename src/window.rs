@@ -1141,6 +1141,9 @@ impl Window {
     /// - **Android / Orbital:** Will always return `None`.
     /// - **Wayland:** Can return `Borderless(None)` when there are no monitors.
     /// - **Web:** Can only return `None` or `Borderless(None)`.
+    /// - **X11:** Without a monitor or a video mode of its own, returns what the window manager
+    ///   said last, which can follow a request, or a user who asked the window manager, a little
+    ///   later.
     #[inline]
     pub fn fullscreen(&self) -> Option<Fullscreen> {
         let _span = tracing::debug_span!("winit::Window::fullscreen",).entered();

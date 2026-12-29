@@ -42,7 +42,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HTTOPLEFT, HTTOPRIGHT, MENU_ITEM_STATE, MFS_DISABLED, MFS_ENABLED, MF_BYCOMMAND, NID_READY,
     PM_NOREMOVE, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SM_DIGITIZER,
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, TPM_LEFTALIGN, TPM_RETURNCMD,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCLBUTTONDOWN, WM_SYSCOMMAND, WNDCLASSEXW,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOWPLACEMENT, WM_NCLBUTTONDOWN, WM_SYSCOMMAND,
+    WNDCLASSEXW,
 };
 
 use tracing::warn;
@@ -803,7 +804,8 @@ impl Window {
                 Some(fullscreen) => {
                     // Save window bounds before entering fullscreen
                     let placement = unsafe {
-                        let mut placement = mem::zeroed();
+                        let mut placement: WINDOWPLACEMENT = mem::zeroed();
+                        placement.length = mem::size_of::<WINDOWPLACEMENT>() as u32;
                         GetWindowPlacement(window, &mut placement);
                         placement
                     };

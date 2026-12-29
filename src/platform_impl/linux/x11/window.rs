@@ -48,6 +48,9 @@ pub struct SharedState {
     pub last_monitor: X11MonitorHandle,
     pub dpi_adjusted: Option<(u32, u32)>,
     pub(crate) fullscreen: Option<Fullscreen>,
+    // Whether the window manager says that the window is fullscreen. It decides alone for a window
+    // that asked for `Borderless(None)`, or for nothing, and `fullscreen` is `None` then.
+    pub(crate) is_wm_fullscreen: bool,
     // Set when application calls `set_fullscreen` when window is not visible
     pub(crate) desired_fullscreen: Option<Option<Fullscreen>>,
     // Used to restore position after exiting fullscreen
@@ -91,6 +94,7 @@ impl SharedState {
             inner_position_rel_parent: None,
             dpi_adjusted: None,
             fullscreen: None,
+            is_wm_fullscreen: false,
             desired_fullscreen: None,
             restore_position: None,
             desktop_video_mode: None,
@@ -543,12 +547,6 @@ impl UnownedWindow {
                 {
                     flusher.ignore_error()
                 }
-
-                if let Some(PhysicalPosition { x, y }) = position {
-                    let shared_state = window.shared_state.get_mut().unwrap();
-
-                    shared_state.restore_position = Some((x, y));
-                }
             }
 
             leap!(window.set_window_level_inner(window_attrs.window_level)).ignore_error();
@@ -670,10 +668,13 @@ impl UnownedWindow {
         )
     }
 
+    fn set_fullscreen_state(&self, fullscreen: bool) -> Result<VoidCookie<'_>, X11Error> {
+        let fullscreen_atom = self.xconn.atoms()[_NET_WM_STATE_FULLSCREEN];
+        self.set_netwm(fullscreen.into(), (fullscreen_atom, 0, 0, 0))
+    }
+
     fn set_fullscreen_hint(&self, fullscreen: bool) -> Result<VoidCookie<'_>, X11Error> {
-        let atoms = self.xconn.atoms();
-        let fullscreen_atom = atoms[_NET_WM_STATE_FULLSCREEN];
-        let flusher = self.set_netwm(fullscreen.into(), (fullscreen_atom, 0, 0, 0));
+        let flusher = self.set_fullscreen_state(fullscreen);
 
         if fullscreen {
             // Ensure that the fullscreen window receives input focus to prevent
@@ -700,6 +701,15 @@ impl UnownedWindow {
                 return Ok(None);
             },
             Visibility::Yes => (),
+        }
+
+        // Without a monitor or a video mode of its own, the window leaves its place and the way
+        // back to the window manager. What that said last may be outdated, so each request is sent.
+        if shared_state_lock.fullscreen.is_none()
+            && matches!(fullscreen, None | Some(Fullscreen::Borderless(None)))
+        {
+            drop(shared_state_lock);
+            return self.set_fullscreen_state(fullscreen.is_some()).map(Some);
         }
 
         let old_fullscreen = shared_state_lock.fullscreen.clone();
@@ -813,7 +823,10 @@ impl UnownedWindow {
     pub(crate) fn fullscreen(&self) -> Option<Fullscreen> {
         let shared_state = self.shared_state_lock();
 
-        shared_state.desired_fullscreen.clone().unwrap_or_else(|| shared_state.fullscreen.clone())
+        shared_state.desired_fullscreen.clone().unwrap_or_else(|| {
+            let by_wm = shared_state.is_wm_fullscreen.then_some(Fullscreen::Borderless(None));
+            shared_state.fullscreen.clone().or(by_wm)
+        })
     }
 
     #[inline]
@@ -824,6 +837,27 @@ impl UnownedWindow {
             flusher.check().expect("Failed to change window fullscreen state");
             self.invalidate_cached_frame_extents();
         }
+    }
+
+    // Called by EventProcessor when `_NET_WM_STATE` changed
+    pub(crate) fn wm_state_changed(&self) {
+        let atoms = self.xconn.atoms();
+        let state = self.xconn.get_property::<xproto::Atom>(
+            self.xwindow,
+            atoms[_NET_WM_STATE],
+            xproto::AtomEnum::ATOM.into(),
+        );
+        let is_fullscreen = match state {
+            Ok(state) => state.contains(&atoms[_NET_WM_STATE_FULLSCREEN]),
+            // There is no such property.
+            Err(err) if err.is_actual_property_type(x11rb::NONE) => false,
+            Err(err) => {
+                warn!("Failed to read the state of a window: {err}");
+                return;
+            },
+        };
+
+        self.shared_state_lock().is_wm_fullscreen = is_fullscreen;
     }
 
     // Called by EventProcessor when a VisibilityNotify event is received

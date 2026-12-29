@@ -52,6 +52,13 @@ pub type WinitFrame = sctk::shell::xdg::fallback_frame::FallbackFrame<WinitState
 // Minimum window inner size.
 const MIN_WINDOW_SIZE: LogicalSize<u32> = LogicalSize::new(2, 1);
 
+/// A press of a button, as a request to the compositor names it.
+#[derive(Debug)]
+pub struct ButtonPress {
+    pub serial: u32,
+    pub seat: WlSeat,
+}
+
 /// The state of the window which is being updated from the [`WinitState`].
 pub struct WindowState {
     /// The connection to Wayland server.
@@ -68,6 +75,9 @@ pub struct WindowState {
 
     /// The pointers observed on the window.
     pub pointers: Vec<Weak<ThemedPointer<WinitPointerData>>>,
+
+    /// The last press of a button on the window, until a request used it.
+    pub last_press: Option<ButtonPress>,
 
     selected_cursor: SelectedCursor,
 
@@ -206,6 +216,7 @@ impl WindowState {
             resize_increments: None,
             pointer_constraints,
             pointers: Default::default(),
+            last_press: None,
             queue_handle: queue_handle.clone(),
             resizable: true,
             scale_factor: 1.,

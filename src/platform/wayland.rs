@@ -81,6 +81,12 @@ impl<T> EventLoopBuilderExtWayland for EventLoopBuilder<T> {
 pub trait WindowExtWayland {
     /// Returns `xdg_toplevel` of the window or [`None`] if the window is X11 window.
     fn xdg_toplevel(&self) -> Option<NonNull<c_void>>;
+
+    /// Asks the compositor to bring this window to the front and to give it the keyboard, for the
+    /// last click in the window `clicked` of the same program.
+    ///
+    /// The compositor may refuse. Has no effect on X11, where [`Window::focus_window`] does this.
+    fn activate_for_click_in(&self, clicked: &Window);
 }
 
 impl WindowExtWayland for Window {
@@ -92,6 +98,20 @@ impl WindowExtWayland for Window {
             crate::platform_impl::Window::X(_) => None,
             #[cfg(wayland_platform)]
             crate::platform_impl::Window::Wayland(window) => window.xdg_toplevel(),
+        }
+    }
+
+    #[inline]
+    fn activate_for_click_in(&self, clicked: &Window) {
+        #[allow(clippy::single_match)]
+        match (&self.window, &clicked.window) {
+            #[cfg(wayland_platform)]
+            (
+                crate::platform_impl::Window::Wayland(window),
+                crate::platform_impl::Window::Wayland(clicked),
+            ) => window.activate_for_click_in(clicked),
+            #[cfg(x11_platform)]
+            _ => (),
         }
     }
 }

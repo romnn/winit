@@ -40,12 +40,19 @@ changelog entry.
 
 ## Unreleased
 
+### Added
+
+- On Wayland, add `WindowExtWayland::activate_for_click_in`.
+
 ### Changed
 
 - On Wayland, update `smithay-client-toolkit` to 0.20, `sctk-adwaita` to 0.11, and `calloop` to 0.14.
+- On X11, `Window::fullscreen` follows the window manager, unless the window asked for a certain monitor or a video mode.
+- On X11, leave the place of a window with `Fullscreen::Borderless(None)` to the window manager, also on the way back.
 
 ### Fixed
 
 - On Wayland, take the fine steps of a wheel, as parts of a `MouseScrollDelta::LineDelta`.
 - On X11, mouse scroll button events no longer cause duplicated `WindowEvent::MouseWheel` events.
 - On Windows, report `TouchPhase::Cancelled` when the system takes a touch away, and end each touch once.
+- On Windows, save the placement of a window before it gets fullscreen with the length that `GetWindowPlacement` asks for.

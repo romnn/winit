@@ -858,6 +858,10 @@ impl EventProcessor {
         {
             self.process_dpi_change(&mut callback);
         }
+
+        if atom == atoms[_NET_WM_STATE] {
+            self.with_window(xev.window as xproto::Window, |window| window.wm_state_changed());
+        }
     }
 
     fn visibility_notify<T: 'static, F>(&self, xev: &XVisibilityEvent, mut callback: F)
