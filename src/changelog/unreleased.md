@@ -56,3 +56,5 @@ changelog entry.
 - On X11, mouse scroll button events no longer cause duplicated `WindowEvent::MouseWheel` events.
 - On Windows, report `TouchPhase::Cancelled` when the system takes a touch away, and end each touch once.
 - On Windows, save the placement of a window before it gets fullscreen with the length that `GetWindowPlacement` asks for.
+- On Windows, let the screen saver start in fullscreen mode.
+- On Windows, resize a borderless fullscreen window to fit its new monitor when it moves between displays.

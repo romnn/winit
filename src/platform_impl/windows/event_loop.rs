@@ -22,7 +22,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, RedrawWindow, ScreenToClient,
-    ValidateRect, MONITORINFO, MONITOR_DEFAULTTONULL, RDW_INTERNALPAINT, SC_SCREENSAVE,
+    ValidateRect, MONITORINFO, MONITOR_DEFAULTTONULL, RDW_INTERNALPAINT,
 };
 use windows_sys::Win32::System::Ole::RevokeDragDrop;
 use windows_sys::Win32::System::Threading::{
@@ -1478,12 +1478,13 @@ unsafe fn public_window_callback_inner(
                                 if let Ok(new_monitor_info) = monitor::get_monitor_info(new_monitor)
                                 {
                                     let new_monitor_rect = new_monitor_info.monitorInfo.rcMonitor;
+                                    window_pos.flags &= !NOMOVE_OR_NOSIZE;
                                     window_pos.x = new_monitor_rect.left;
                                     window_pos.y = new_monitor_rect.top;
                                     window_pos.cx = new_monitor_rect.right - new_monitor_rect.left;
                                     window_pos.cy = new_monitor_rect.bottom - new_monitor_rect.top;
+                                    *fullscreen_monitor = Some(MonitorHandle::new(new_monitor));
                                 }
-                                *fullscreen_monitor = Some(MonitorHandle::new(new_monitor));
                             }
                         },
                         Fullscreen::Exclusive(ref video_mode) => {
@@ -1755,14 +1756,6 @@ unsafe fn public_window_callback_inner(
                 w.set_window_flags_in_place(|f| f.set(WindowFlags::MINIMIZED, true));
             }
             // Send `WindowEvent::Minimized` here if we decide to implement one
-
-            if wparam == SC_SCREENSAVE as usize {
-                let window_state = userdata.window_state_lock();
-                if window_state.fullscreen.is_some() {
-                    result = ProcResult::Value(0);
-                    return;
-                }
-            }
 
             result = ProcResult::DefWindowProc(wparam);
         },
