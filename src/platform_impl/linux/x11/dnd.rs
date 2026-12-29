@@ -4,7 +4,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use percent_encoding::percent_decode;
+use fluent_uri::Uri;
 use x11rb::protocol::xproto::{self, ConnectionExt};
 
 use super::atoms::AtomName::None as DndNone;
@@ -17,6 +17,8 @@ pub enum DndState {
     Rejected,
 }
 
+type DropEntry = Result<PathBuf, Vec<u8>>;
+
 pub struct Dnd {
     xconn: Arc<XConnection>,
     // Populated by XdndEnter event handler
@@ -25,19 +27,19 @@ pub struct Dnd {
     // Populated by XdndPosition event handler
     pub source_window: Option<xproto::Window>,
     // Populated by SelectionNotify event handler (triggered by XdndPosition event handler)
-    pub result: Option<Vec<PathBuf>>,
+    pub entries: Option<Vec<DropEntry>>,
 }
 
 impl Dnd {
     pub fn new(xconn: Arc<XConnection>) -> Result<Self, X11Error> {
-        Ok(Dnd { xconn, version: None, type_list: None, source_window: None, result: None })
+        Ok(Dnd { xconn, version: None, type_list: None, source_window: None, entries: None })
     }
 
     pub fn reset(&mut self) {
         self.version = None;
         self.type_list = None;
         self.source_window = None;
-        self.result = None;
+        self.entries = None;
     }
 
     pub unsafe fn send_status(
@@ -114,35 +116,46 @@ impl Dnd {
             .expect_then_ignore_error("Failed to send XdndSelection event")
     }
 
-    pub unsafe fn read_data(
-        &self,
-        window: xproto::Window,
-    ) -> Result<Vec<c_uchar>, util::GetPropertyError> {
+    pub fn read_entries(&mut self, window: xproto::Window) {
         let atoms = self.xconn.atoms();
-        self.xconn.get_property(window, atoms[XdndSelection], atoms[TextUriList])
+        self.entries = self
+            .xconn
+            .get_property(window, atoms[XdndSelection], atoms[TextUriList])
+            .ok()
+            .map(|data| uri_list_entries(&data));
     }
 }
 
-/// Returns an entry for each line of a `text/uri-list`: the path of a local file, and the address
-/// as it came where it names none, so that the application can tell the user.
-pub fn parse_uri_list(data: &[c_uchar]) -> Vec<PathBuf> {
+// Split before decoding because a file name can contain a line break.
+fn uri_list_entries(data: &[u8]) -> Vec<DropEntry> {
     data.split(|byte| matches!(byte, b'\r' | b'\n'))
         .filter(|line| !line.is_empty() && !line.starts_with(b"#"))
-        .map(|uri| {
-            let path = local_path(uri).unwrap_or_else(|| uri.to_vec());
-            PathBuf::from(OsString::from_vec(path))
-        })
+        .map(|entry| local_path(entry).ok_or_else(|| entry.to_vec()))
         .collect()
 }
 
-/// Returns the path in a `file:` URI of this computer, which has no host or `localhost` ([RFC
-/// 8089]).
-///
-/// [RFC 8089]: https://www.rfc-editor.org/rfc/rfc8089
-fn local_path(uri: &[u8]) -> Option<Vec<u8>> {
-    let rest = uri.strip_prefix(b"file://")?;
-    let path = rest.strip_prefix(b"localhost").unwrap_or(rest);
-    path.starts_with(b"/").then(|| percent_decode(path).collect())
+fn local_path(entry: &[u8]) -> Option<PathBuf> {
+    let uri = Uri::parse(std::str::from_utf8(entry).ok()?).ok()?;
+    if !uri.scheme().as_str().eq_ignore_ascii_case("file")
+        || !uri.path().is_absolute()
+        || uri.has_query()
+        || uri.has_fragment()
+    {
+        return None;
+    }
+
+    // Check the whole authority so credentials and ports cannot pass as local.
+    let authority = uri.authority().map_or("", |a| a.as_str());
+    if !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+
+    // A path starting with `//` can name a network share even with an empty authority.
+    let path = uri.path().decode().to_bytes();
+    if path.starts_with(b"//") || path.contains(&0) {
+        return None;
+    }
+    Some(PathBuf::from(OsString::from_vec(path.into_owned())))
 }
 
 #[cfg(test)]
@@ -150,16 +163,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_entry_of_a_uri_list_counts_for_itself() {
-        let list = b"# copied\r\nfile:///home/me/a%20b.txt\r\nfile://localhost/tmp/%C3%BCber\r\n\
-                     trash:///c.txt\r\nfile://elsewhere/d.txt\r\nfile:///tmp/%0D%0A%FF\r\n";
-        let newlines = PathBuf::from(OsString::from_vec(b"/tmp/\r\n\xff".to_vec()));
-        assert_eq!(parse_uri_list(list), [
-            PathBuf::from("/home/me/a b.txt"),
-            PathBuf::from("/tmp/\u{fc}ber"),
-            PathBuf::from("trash:///c.txt"),
-            PathBuf::from("file://elsewhere/d.txt"),
-            newlines,
+    fn a_drop_preserves_each_file_and_rejected_entry_in_order() {
+        let list = b"# copied\r\nfile:///a%20b.txt\r\n\r\n/tmp/no-address\r\n\
+                     FILE://LocalHost/tmp/%C3%BCber\nfile://elsewhere/d.txt\n\
+                     trash:///c%20d.txt\n/tmp/\xff\nfile:/tmp/%0D%0A%FF\r\n";
+        assert_eq!(uri_list_entries(list), [
+            Ok(PathBuf::from("/a b.txt")),
+            Err(b"/tmp/no-address".to_vec()),
+            Ok(PathBuf::from("/tmp/\u{fc}ber")),
+            Err(b"file://elsewhere/d.txt".to_vec()),
+            Err(b"trash:///c%20d.txt".to_vec()),
+            Err(b"/tmp/\xff".to_vec()),
+            Ok(PathBuf::from(OsString::from_vec(b"/tmp/\r\n\xff".to_vec()))),
         ]);
+    }
+
+    #[test]
+    fn only_local_file_uris_become_paths() {
+        for entry in [
+            "file:relative",
+            "file://localhost",
+            "file:////elsewhere/share/a",
+            "file://user@localhost/a",
+            "file://localhost:80/a",
+            "file:///a?b",
+            "file:///a#b",
+            "file:///a%ZZ",
+            "file:///a%00b",
+        ] {
+            assert_eq!(local_path(entry.as_bytes()), None, "{entry}");
+        }
     }
 }

@@ -56,7 +56,7 @@ changelog entry.
 
 - On macOS, a drag of the window no longer drops an aspect ratio that the application has set.
 - On Wayland, take the fine steps of a wheel, as parts of a `MouseScrollDelta::LineDelta`.
-- On X11, one entry of a drop that is no local file no longer takes the others with it.
+- On X11, report each local file in a drop and send `WindowEvent::DroppedFileRejected` for each other entry.
 - On X11, mouse scroll button events no longer cause duplicated `WindowEvent::MouseWheel` events.
 - On Windows, report `TouchPhase::Cancelled` when the system takes a touch away, and end each touch once.
 - On Windows, save the placement of a window before it gets fullscreen with the length that `GetWindowPlacement` asks for.

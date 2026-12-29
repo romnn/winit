@@ -32,7 +32,6 @@ use crate::platform_impl::platform::x11::ime::{ImeEvent, ImeEventReceiver, ImeRe
 use crate::platform_impl::platform::x11::ActiveEventLoop;
 use crate::platform_impl::platform::ActiveEventLoop as PlatformActiveEventLoop;
 use crate::platform_impl::x11::atoms::*;
-use crate::platform_impl::x11::dnd::parse_uri_list;
 use crate::platform_impl::x11::util::cookie::GenericEventCookie;
 use crate::platform_impl::x11::{
     mkdid, mkwid, util, CookieResultExt, Device, DeviceId, DeviceInfo, Dnd, DndState, ImeReceiver,
@@ -514,7 +513,7 @@ impl EventProcessor {
             }
 
             self.dnd.source_window = Some(source_window);
-            if self.dnd.result.is_none() {
+            if self.dnd.entries.is_none() {
                 let time = if version >= 1 {
                     xev.data.get_long(3) as xproto::Timestamp
                 } else {
@@ -541,13 +540,13 @@ impl EventProcessor {
 
         if xev.message_type == atoms[XdndDrop] as c_ulong {
             let (source_window, state) = if let Some(source_window) = self.dnd.source_window {
-                if let Some(ref path_list) = self.dnd.result {
-                    for path in path_list {
-                        let event = Event::WindowEvent {
-                            window_id,
-                            event: WindowEvent::DroppedFile(path.clone()),
+                if let Some(entries) = self.dnd.entries.take() {
+                    for entry in entries {
+                        let event = match entry {
+                            Ok(path) => WindowEvent::DroppedFile(path),
+                            Err(bytes) => WindowEvent::DroppedFileRejected(bytes),
                         };
-                        callback(&self.target, event);
+                        callback(&self.target, Event::WindowEvent { window_id, event });
                     }
                 }
                 (source_window, DndState::Accepted)
@@ -592,16 +591,13 @@ impl EventProcessor {
             return;
         }
 
-        // This is where we receive data from drag and drop
-        self.dnd.result = None;
-        if let Ok(data) = unsafe { self.dnd.read_data(window) } {
-            let path_list = parse_uri_list(&data);
-            for path in &path_list {
+        self.dnd.read_entries(window);
+        if let Some(entries) = &self.dnd.entries {
+            for path in entries.iter().flatten() {
                 let event =
                     Event::WindowEvent { window_id, event: WindowEvent::HoveredFile(path.clone()) };
                 callback(&self.target, event);
             }
-            self.dnd.result = Some(path_list);
         }
     }
 
@@ -858,32 +854,33 @@ impl EventProcessor {
 
         if atom == atoms[_NET_WM_STATE] {
             let xwindow = xev.window as xproto::Window;
-            let minimized = self.with_window(xwindow, |window| window.wm_state_changed());
-            if let Some(is_minimized) = minimized.flatten() {
-                let event = Event::WindowEvent {
-                    window_id: mkwid(xwindow),
-                    event: WindowEvent::Occluded(is_minimized),
-                };
-                callback(&self.target, event);
-            }
+            let change = self.with_window(xwindow, |window| window.wm_state_changed());
+            self.send_occlusion_change(xwindow, change.flatten(), callback);
         }
     }
 
-    fn visibility_notify<T: 'static, F>(&self, xev: &XVisibilityEvent, mut callback: F)
+    fn visibility_notify<T: 'static, F>(&self, xev: &XVisibilityEvent, callback: F)
     where
         F: FnMut(&RootAEL, Event<T>),
     {
         let xwindow = xev.window as xproto::Window;
+        let fully_obscured = xev.state == xlib::VisibilityFullyObscured;
+        let change = self.with_window(xwindow, |window| window.visibility_notify(fully_obscured));
+        self.send_occlusion_change(xwindow, change.flatten(), callback);
+    }
 
-        let event = Event::WindowEvent {
-            window_id: mkwid(xwindow),
-            event: WindowEvent::Occluded(xev.state == xlib::VisibilityFullyObscured),
-        };
-        callback(&self.target, event);
-
-        self.with_window(xwindow, |window| {
-            window.visibility_notify();
-        });
+    fn send_occlusion_change<T: 'static, F>(
+        &self,
+        xwindow: xproto::Window,
+        change: Option<bool>,
+        mut callback: F,
+    ) where
+        F: FnMut(&RootAEL, Event<T>),
+    {
+        if let Some(occluded) = change {
+            let event = WindowEvent::Occluded(occluded);
+            callback(&self.target, Event::WindowEvent { window_id: mkwid(xwindow), event });
+        }
     }
 
     fn expose<T: 'static, F>(&self, xev: &XExposeEvent, mut callback: F)

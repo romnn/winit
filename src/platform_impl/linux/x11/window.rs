@@ -51,8 +51,7 @@ pub struct SharedState {
     // Whether the window manager says that the window is fullscreen. It decides alone for a window
     // that asked for `Borderless(None)`, or for nothing, and `fullscreen` is `None` then.
     pub(crate) is_wm_fullscreen: bool,
-    // Whether the window manager says that the window is minimized.
-    pub(crate) is_wm_minimized: bool,
+    occlusion: Occlusion,
     // Set when application calls `set_fullscreen` when window is not visible
     pub(crate) desired_fullscreen: Option<Option<Fullscreen>>,
     // Used to restore position after exiting fullscreen
@@ -78,6 +77,24 @@ pub enum Visibility {
     YesWait,
 }
 
+bitflags::bitflags! {
+    // With a compositor, the X server can report a minimized window as visible.
+    #[derive(Debug)]
+    struct Occlusion: u8 {
+        const MINIMIZED = 1;
+        const FULLY_OBSCURED = 2;
+    }
+}
+
+impl Occlusion {
+    fn update(&mut self, cause: Self, active: bool) -> Option<bool> {
+        let was_occluded = !self.is_empty();
+        self.set(cause, active);
+        let occluded = !self.is_empty();
+        (was_occluded != occluded).then_some(occluded)
+    }
+}
+
 impl SharedState {
     fn new(last_monitor: X11MonitorHandle, window_attributes: &WindowAttributes) -> Mutex<Self> {
         let visibility =
@@ -97,7 +114,7 @@ impl SharedState {
             dpi_adjusted: None,
             fullscreen: None,
             is_wm_fullscreen: false,
-            is_wm_minimized: false,
+            occlusion: Occlusion::empty(),
             desired_fullscreen: None,
             restore_position: None,
             desktop_video_mode: None,
@@ -842,10 +859,8 @@ impl UnownedWindow {
         }
     }
 
-    // Called by EventProcessor when `_NET_WM_STATE` changed
-    //
-    // Returns whether the window is minimized, if that is new. A compositor keeps a minimized
-    // window visible for the server, so only the window manager tells.
+    /// Updates fullscreen and minimization from `_NET_WM_STATE` and reports any change in
+    /// occlusion.
     pub(crate) fn wm_state_changed(&self) -> Option<bool> {
         let atoms = self.xconn.atoms();
         let state = self.xconn.get_property::<xproto::Atom>(
@@ -866,13 +881,13 @@ impl UnownedWindow {
         let is_minimized = state.contains(&atoms[_NET_WM_STATE_HIDDEN]);
         let mut shared_state = self.shared_state_lock();
         shared_state.is_wm_fullscreen = state.contains(&atoms[_NET_WM_STATE_FULLSCREEN]);
-        let was_minimized = replace(&mut shared_state.is_wm_minimized, is_minimized);
-        (was_minimized != is_minimized).then_some(is_minimized)
+        shared_state.occlusion.update(Occlusion::MINIMIZED, is_minimized)
     }
 
-    // Called by EventProcessor when a VisibilityNotify event is received
-    pub(crate) fn visibility_notify(&self) {
+    /// Handles `VisibilityNotify` and reports any change in occlusion.
+    pub(crate) fn visibility_notify(&self, is_fully_obscured: bool) -> Option<bool> {
         let mut shared_state = self.shared_state_lock();
+        let change = shared_state.occlusion.update(Occlusion::FULLY_OBSCURED, is_fully_obscured);
 
         match shared_state.visibility {
             Visibility::No => self
@@ -890,6 +905,7 @@ impl UnownedWindow {
                 }
             },
         }
+        change
     }
 
     pub fn current_monitor(&self) -> Option<X11MonitorHandle> {
@@ -1978,5 +1994,27 @@ fn cast_size_to_hint(size: Size, scale_factor: f64) -> (i32, i32) {
     match size {
         Size::Physical(size) => cast_physical_size_to_hint(size),
         Size::Logical(size) => size.to_physical::<i32>(scale_factor).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Occlusion;
+
+    #[test]
+    fn occlusion_changes_only_on_the_first_and_last_cause() {
+        let mut state = Occlusion::empty();
+        assert_eq!(state.update(Occlusion::FULLY_OBSCURED, false), None);
+        assert_eq!(state.update(Occlusion::MINIMIZED, true), Some(true));
+        assert_eq!(state.update(Occlusion::FULLY_OBSCURED, false), None);
+        assert_eq!(state.update(Occlusion::FULLY_OBSCURED, true), None);
+        assert_eq!(state.update(Occlusion::MINIMIZED, false), None);
+        assert_eq!(state.update(Occlusion::FULLY_OBSCURED, false), Some(false));
+
+        assert_eq!(state.update(Occlusion::FULLY_OBSCURED, true), Some(true));
+        assert_eq!(state.update(Occlusion::MINIMIZED, true), None);
+        assert_eq!(state.update(Occlusion::FULLY_OBSCURED, false), None);
+        assert_eq!(state.update(Occlusion::MINIMIZED, false), Some(false));
+        assert_eq!(state.update(Occlusion::MINIMIZED, false), None);
     }
 }

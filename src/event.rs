@@ -180,9 +180,16 @@ pub enum WindowEvent {
     ///
     /// ## Platform-specific
     ///
-    /// - **X11:** An entry that names no file on this computer comes as its address, such as
-    ///   `trash:///a.txt`, which is not an absolute path.
+    /// - **X11:** Local `file:` URIs produce this event and other entries produce
+    ///   [`DroppedFileRejected`](Self::DroppedFileRejected).
     DroppedFile(PathBuf),
+
+    /// A dropped entry could not be converted to a local file path.
+    ///
+    /// On X11, this contains the original bytes of the `text/uri-list` entry without
+    /// its line ending, even if the entry looks like an absolute path.
+    /// Other platforms do not emit this event.
+    DroppedFileRejected(Vec<u8>),
 
     /// A file is being hovered over the window.
     ///
@@ -424,6 +431,7 @@ pub enum WindowEvent {
     ///
     /// - **Web:** Doesn't take into account CSS [`border`], [`padding`], or [`transform`].
     /// - **Wayland:** Only where the compositor has version 6 of `xdg_wm_base`.
+    /// - **X11:** Emitted only when the combined state (minimized or fully obscured) changes.
     /// - **Android / Windows / Orbital:** Unsupported.
     ///
     /// [`border`]: https://developer.mozilla.org/en-US/docs/Web/CSS/border
@@ -1050,6 +1058,7 @@ mod tests {
                 with_window_event(Moved((0, 0).into()));
                 with_window_event(Resized((0, 0).into()));
                 with_window_event(DroppedFile("x.txt".into()));
+                with_window_event(DroppedFileRejected(b"/x.txt".to_vec()));
                 with_window_event(HoveredFile("x.txt".into()));
                 with_window_event(HoveredFileCancelled);
                 with_window_event(Ime(Enabled));
