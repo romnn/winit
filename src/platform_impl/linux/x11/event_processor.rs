@@ -32,6 +32,7 @@ use crate::platform_impl::platform::x11::ime::{ImeEvent, ImeEventReceiver, ImeRe
 use crate::platform_impl::platform::x11::ActiveEventLoop;
 use crate::platform_impl::platform::ActiveEventLoop as PlatformActiveEventLoop;
 use crate::platform_impl::x11::atoms::*;
+use crate::platform_impl::x11::dnd::parse_uri_list;
 use crate::platform_impl::x11::util::cookie::GenericEventCookie;
 use crate::platform_impl::x11::{
     mkdid, mkwid, util, CookieResultExt, Device, DeviceId, DeviceInfo, Dnd, DndState, ImeReceiver,
@@ -540,7 +541,7 @@ impl EventProcessor {
 
         if xev.message_type == atoms[XdndDrop] as c_ulong {
             let (source_window, state) = if let Some(source_window) = self.dnd.source_window {
-                if let Some(Ok(ref path_list)) = self.dnd.result {
+                if let Some(ref path_list) = self.dnd.result {
                     for path in path_list {
                         let event = Event::WindowEvent {
                             window_id,
@@ -593,18 +594,14 @@ impl EventProcessor {
 
         // This is where we receive data from drag and drop
         self.dnd.result = None;
-        if let Ok(mut data) = unsafe { self.dnd.read_data(window) } {
-            let parse_result = self.dnd.parse_data(&mut data);
-            if let Ok(ref path_list) = parse_result {
-                for path in path_list {
-                    let event = Event::WindowEvent {
-                        window_id,
-                        event: WindowEvent::HoveredFile(path.clone()),
-                    };
-                    callback(&self.target, event);
-                }
+        if let Ok(data) = unsafe { self.dnd.read_data(window) } {
+            let path_list = parse_uri_list(&data);
+            for path in &path_list {
+                let event =
+                    Event::WindowEvent { window_id, event: WindowEvent::HoveredFile(path.clone()) };
+                callback(&self.target, event);
             }
-            self.dnd.result = Some(parse_result);
+            self.dnd.result = Some(path_list);
         }
     }
 

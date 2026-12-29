@@ -1,7 +1,7 @@
-use std::io;
+use std::ffi::OsString;
 use std::os::raw::*;
-use std::path::{Path, PathBuf};
-use std::str::Utf8Error;
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use percent_encoding::percent_decode;
@@ -17,27 +17,6 @@ pub enum DndState {
     Rejected,
 }
 
-#[derive(Debug)]
-pub enum DndDataParseError {
-    EmptyData,
-    InvalidUtf8(#[allow(dead_code)] Utf8Error),
-    HostnameSpecified(#[allow(dead_code)] String),
-    UnexpectedProtocol(#[allow(dead_code)] String),
-    UnresolvablePath(#[allow(dead_code)] io::Error),
-}
-
-impl From<Utf8Error> for DndDataParseError {
-    fn from(e: Utf8Error) -> Self {
-        DndDataParseError::InvalidUtf8(e)
-    }
-}
-
-impl From<io::Error> for DndDataParseError {
-    fn from(e: io::Error) -> Self {
-        DndDataParseError::UnresolvablePath(e)
-    }
-}
-
 pub struct Dnd {
     xconn: Arc<XConnection>,
     // Populated by XdndEnter event handler
@@ -46,7 +25,7 @@ pub struct Dnd {
     // Populated by XdndPosition event handler
     pub source_window: Option<xproto::Window>,
     // Populated by SelectionNotify event handler (triggered by XdndPosition event handler)
-    pub result: Option<Result<Vec<PathBuf>, DndDataParseError>>,
+    pub result: Option<Vec<PathBuf>>,
 }
 
 impl Dnd {
@@ -142,33 +121,45 @@ impl Dnd {
         let atoms = self.xconn.atoms();
         self.xconn.get_property(window, atoms[XdndSelection], atoms[TextUriList])
     }
+}
 
-    pub fn parse_data(&self, data: &mut [c_uchar]) -> Result<Vec<PathBuf>, DndDataParseError> {
-        if !data.is_empty() {
-            let mut path_list = Vec::new();
-            let decoded = percent_decode(data).decode_utf8()?.into_owned();
-            for uri in decoded.split("\r\n").filter(|u| !u.is_empty()) {
-                // The format is specified as protocol://host/path
-                // However, it's typically simply protocol:///path
-                let path_str = if uri.starts_with("file://") {
-                    let path_str = uri.replace("file://", "");
-                    if !path_str.starts_with('/') {
-                        // A hostname is specified
-                        // Supporting this case is beyond the scope of my mental health
-                        return Err(DndDataParseError::HostnameSpecified(path_str));
-                    }
-                    path_str
-                } else {
-                    // Only the file protocol is supported
-                    return Err(DndDataParseError::UnexpectedProtocol(uri.to_owned()));
-                };
+/// Returns an entry for each line of a `text/uri-list`: the path of a local file, and the address
+/// as it came where it names none, so that the application can tell the user.
+pub fn parse_uri_list(data: &[c_uchar]) -> Vec<PathBuf> {
+    data.split(|byte| matches!(byte, b'\r' | b'\n'))
+        .filter(|line| !line.is_empty() && !line.starts_with(b"#"))
+        .map(|uri| {
+            let path = local_path(uri).unwrap_or_else(|| uri.to_vec());
+            PathBuf::from(OsString::from_vec(path))
+        })
+        .collect()
+}
 
-                let path = Path::new(&path_str).canonicalize()?;
-                path_list.push(path);
-            }
-            Ok(path_list)
-        } else {
-            Err(DndDataParseError::EmptyData)
-        }
+/// Returns the path in a `file:` URI of this computer, which has no host or `localhost` ([RFC
+/// 8089]).
+///
+/// [RFC 8089]: https://www.rfc-editor.org/rfc/rfc8089
+fn local_path(uri: &[u8]) -> Option<Vec<u8>> {
+    let rest = uri.strip_prefix(b"file://")?;
+    let path = rest.strip_prefix(b"localhost").unwrap_or(rest);
+    path.starts_with(b"/").then(|| percent_decode(path).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_entry_of_a_uri_list_counts_for_itself() {
+        let list = b"# copied\r\nfile:///home/me/a%20b.txt\r\nfile://localhost/tmp/%C3%BCber\r\n\
+                     trash:///c.txt\r\nfile://elsewhere/d.txt\r\nfile:///tmp/%0D%0A%FF\r\n";
+        let newlines = PathBuf::from(OsString::from_vec(b"/tmp/\r\n\xff".to_vec()));
+        assert_eq!(parse_uri_list(list), [
+            PathBuf::from("/home/me/a b.txt"),
+            PathBuf::from("/tmp/\u{fc}ber"),
+            PathBuf::from("trash:///c.txt"),
+            PathBuf::from("file://elsewhere/d.txt"),
+            newlines,
+        ]);
     }
 }

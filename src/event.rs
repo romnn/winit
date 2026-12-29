@@ -177,6 +177,11 @@ pub enum WindowEvent {
     ///
     /// When the user drops multiple files at once, this event will be emitted for each file
     /// separately.
+    ///
+    /// ## Platform-specific
+    ///
+    /// - **X11:** An entry that names no file on this computer comes as its address, such as
+    ///   `trash:///a.txt`, which is not an absolute path.
     DroppedFile(PathBuf),
 
     /// A file is being hovered over the window.
