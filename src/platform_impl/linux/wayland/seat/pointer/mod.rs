@@ -23,7 +23,7 @@ use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use sctk::compositor::SurfaceData;
 use sctk::globals::GlobalData;
 use sctk::seat::pointer::{
-    PointerData, PointerDataExt, PointerEvent, PointerEventKind, PointerHandler,
+    AxisScroll, PointerData, PointerDataExt, PointerEvent, PointerEventKind, PointerHandler,
 };
 use sctk::seat::SeatState;
 
@@ -173,7 +173,15 @@ impl PointerHandler for WinitState {
                     // Get the current phase.
                     let mut pointer_data = pointer.winit_data().inner.lock().unwrap();
 
-                    let has_discrete_scroll = horizontal.discrete != 0 || vertical.discrete != 0;
+                    // A wheel has steps besides the distance in pixels, which are preferred: with
+                    // their parts from a newer compositor, and whole ones from an older one.
+                    let lines = |axis: &AxisScroll| match (axis.value120, axis.discrete) {
+                        (0, 0) => None,
+                        (0, discrete) => Some(discrete as f32),
+                        (value120, _) => Some(value120 as f32 / 120.),
+                    };
+                    let (lines_x, lines_y) = (lines(&horizontal), lines(&vertical));
+                    let has_lines = lines_x.is_some() || lines_y.is_some();
 
                     // Figure out what to do about start/ended phases here.
                     //
@@ -184,7 +192,7 @@ impl PointerHandler for WinitState {
                     } else {
                         match pointer_data.phase {
                             // Discrete scroll only results in moved events.
-                            _ if has_discrete_scroll => TouchPhase::Moved,
+                            _ if has_lines => TouchPhase::Moved,
                             TouchPhase::Started | TouchPhase::Moved => TouchPhase::Moved,
                             _ => TouchPhase::Started,
                         }
@@ -193,26 +201,28 @@ impl PointerHandler for WinitState {
                     // Update the phase.
                     pointer_data.phase = phase;
 
-                    // Mice events have both pixel and discrete delta's at the same time. So prefer
-                    // the discrete values if they are present.
-                    let delta = if has_discrete_scroll {
-                        // NOTE: Wayland sign convention is the inverse of winit.
+                    // NOTE: Wayland sign convention is the inverse of winit.
+                    let line_delta = has_lines.then(|| {
                         MouseScrollDelta::LineDelta(
-                            (-horizontal.discrete) as f32,
-                            (-vertical.discrete) as f32,
+                            -lines_x.unwrap_or_default(),
+                            -lines_y.unwrap_or_default(),
                         )
-                    } else {
-                        // NOTE: Wayland sign convention is the inverse of winit.
+                    });
+                    // One axis can scroll by steps and the other without.
+                    let x = if lines_x.is_some() { 0. } else { -horizontal.absolute };
+                    let y = if lines_y.is_some() { 0. } else { -vertical.absolute };
+                    let pixel_delta = (!has_lines || x != 0. || y != 0.).then(|| {
                         MouseScrollDelta::PixelDelta(
-                            LogicalPosition::new(-horizontal.absolute, -vertical.absolute)
-                                .to_physical(scale_factor),
+                            LogicalPosition::new(x, y).to_physical(scale_factor),
                         )
-                    };
+                    });
 
-                    self.events_sink.push_window_event(
-                        WindowEvent::MouseWheel { device_id, delta, phase },
-                        window_id,
-                    )
+                    for delta in line_delta.into_iter().chain(pixel_delta) {
+                        self.events_sink.push_window_event(
+                            WindowEvent::MouseWheel { device_id, delta, phase },
+                            window_id,
+                        );
+                    }
                 },
             }
         }

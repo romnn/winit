@@ -39,3 +39,11 @@ The migration guide could reference other migration examples in the current
 changelog entry.
 
 ## Unreleased
+
+### Changed
+
+- On Wayland, update `smithay-client-toolkit` to 0.20, `sctk-adwaita` to 0.11, and `calloop` to 0.14.
+
+### Fixed
+
+- On Wayland, take the fine steps of a wheel, as parts of a `MouseScrollDelta::LineDelta`.
