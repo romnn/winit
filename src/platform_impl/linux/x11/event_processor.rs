@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::os::raw::{c_char, c_int, c_long, c_ulong};
+use std::os::raw::{c_char, c_int, c_long};
 use std::slice;
 use std::sync::{Arc, Mutex};
 
@@ -34,7 +34,7 @@ use crate::platform_impl::platform::ActiveEventLoop as PlatformActiveEventLoop;
 use crate::platform_impl::x11::atoms::*;
 use crate::platform_impl::x11::util::cookie::GenericEventCookie;
 use crate::platform_impl::x11::{
-    mkdid, mkwid, util, CookieResultExt, Device, DeviceId, DeviceInfo, Dnd, DndState, ImeReceiver,
+    mkdid, mkwid, util, CookieResultExt, Device, DeviceId, DeviceInfo, Dnd, ImeReceiver,
     ScrollOrientation, UnownedWindow, WindowId,
 };
 
@@ -414,8 +414,6 @@ impl EventProcessor {
         F: FnMut(&RootAEL, Event<T>),
     {
         let wt = Self::window_target(&self.target);
-        let atoms = wt.xconn.atoms();
-
         let window = xev.window as xproto::Window;
         let window_id = mkwid(window);
 
@@ -451,127 +449,9 @@ impl EventProcessor {
             return;
         }
 
-        if xev.message_type == atoms[XdndEnter] as c_ulong {
-            let source_window = xev.data.get_long(0) as xproto::Window;
-            let flags = xev.data.get_long(1);
-            let version = flags >> 24;
-            self.dnd.version = Some(version);
-            let has_more_types = flags - (flags & (c_long::MAX - 1)) == 1;
-            if !has_more_types {
-                let type_list = vec![
-                    xev.data.get_long(2) as xproto::Atom,
-                    xev.data.get_long(3) as xproto::Atom,
-                    xev.data.get_long(4) as xproto::Atom,
-                ];
-                self.dnd.type_list = Some(type_list);
-            } else if let Ok(more_types) = unsafe { self.dnd.get_type_list(source_window) } {
-                self.dnd.type_list = Some(more_types);
-            }
-            return;
-        }
-
-        if xev.message_type == atoms[XdndPosition] as c_ulong {
-            // This event occurs every time the mouse moves while a file's being dragged
-            // over our window. We emit HoveredFile in response; while the macOS backend
-            // does that upon a drag entering, XDND doesn't have access to the actual drop
-            // data until this event. For parity with other platforms, we only emit
-            // `HoveredFile` the first time, though if winit's API is later extended to
-            // supply position updates with `HoveredFile` or another event, implementing
-            // that here would be trivial.
-
-            let source_window = xev.data.get_long(0) as xproto::Window;
-
-            // Equivalent to `(x << shift) | y`
-            // where `shift = mem::size_of::<c_short>() * 8`
-            // Note that coordinates are in "desktop space", not "window space"
-            // (in X11 parlance, they're root window coordinates)
-            // let packed_coordinates = xev.data.get_long(2);
-            // let shift = mem::size_of::<libc::c_short>() * 8;
-            // let x = packed_coordinates >> shift;
-            // let y = packed_coordinates & !(x << shift);
-
-            // By our own state flow, `version` should never be `None` at this point.
-            let version = self.dnd.version.unwrap_or(5);
-
-            // Action is specified in versions 2 and up, though we don't need it anyway.
-            // let action = xev.data.get_long(4);
-
-            let accepted = if let Some(ref type_list) = self.dnd.type_list {
-                type_list.contains(&atoms[TextUriList])
-            } else {
-                false
-            };
-
-            if !accepted {
-                unsafe {
-                    self.dnd
-                        .send_status(window, source_window, DndState::Rejected)
-                        .expect("Failed to send `XdndStatus` message.");
-                }
-                self.dnd.reset();
-                return;
-            }
-
-            self.dnd.source_window = Some(source_window);
-            if self.dnd.entries.is_none() {
-                let time = if version >= 1 {
-                    xev.data.get_long(3) as xproto::Timestamp
-                } else {
-                    // In version 0, time isn't specified
-                    x11rb::CURRENT_TIME
-                };
-
-                // Log this timestamp.
-                wt.xconn.set_timestamp(time);
-
-                // This results in the `SelectionNotify` event below
-                unsafe {
-                    self.dnd.convert_selection(window, time);
-                }
-            }
-
-            unsafe {
-                self.dnd
-                    .send_status(window, source_window, DndState::Accepted)
-                    .expect("Failed to send `XdndStatus` message.");
-            }
-            return;
-        }
-
-        if xev.message_type == atoms[XdndDrop] as c_ulong {
-            let (source_window, state) = if let Some(source_window) = self.dnd.source_window {
-                if let Some(entries) = self.dnd.entries.take() {
-                    for entry in entries {
-                        let event = match entry {
-                            Ok(path) => WindowEvent::DroppedFile(path),
-                            Err(bytes) => WindowEvent::DroppedFileRejected(bytes),
-                        };
-                        callback(&self.target, Event::WindowEvent { window_id, event });
-                    }
-                }
-                (source_window, DndState::Accepted)
-            } else {
-                // `source_window` won't be part of our DND state if we already rejected the drop in
-                // our `XdndPosition` handler.
-                let source_window = xev.data.get_long(0) as xproto::Window;
-                (source_window, DndState::Rejected)
-            };
-
-            unsafe {
-                self.dnd
-                    .send_finished(window, source_window, state)
-                    .expect("Failed to send `XdndFinished` message.");
-            }
-
-            self.dnd.reset();
-            return;
-        }
-
-        if xev.message_type == atoms[XdndLeave] as c_ulong {
-            self.dnd.reset();
-            let event = Event::WindowEvent { window_id, event: WindowEvent::HoveredFileCancelled };
-            callback(&self.target, event);
-        }
+        self.dnd.client_message(&wt.xconn, xev, |window, event| {
+            callback(&self.target, Event::WindowEvent { window_id: mkwid(window), event });
+        });
     }
 
     fn selection_notify<T: 'static, F>(&mut self, xev: &XSelectionEvent, mut callback: F)
@@ -579,26 +459,10 @@ impl EventProcessor {
         F: FnMut(&RootAEL, Event<T>),
     {
         let wt = Self::window_target(&self.target);
-        let atoms = wt.xconn.atoms();
-
-        let window = xev.requestor as xproto::Window;
-        let window_id = mkwid(window);
-
-        // Set the timestamp.
         wt.xconn.set_timestamp(xev.time as xproto::Timestamp);
-
-        if xev.property != atoms[XdndSelection] as c_ulong {
-            return;
-        }
-
-        self.dnd.read_entries(window);
-        if let Some(entries) = &self.dnd.entries {
-            for path in entries.iter().flatten() {
-                let event =
-                    Event::WindowEvent { window_id, event: WindowEvent::HoveredFile(path.clone()) };
-                callback(&self.target, event);
-            }
-        }
+        self.dnd.selection_notify(&wt.xconn, xev, |window, event| {
+            callback(&self.target, Event::WindowEvent { window_id: mkwid(window), event });
+        });
     }
 
     fn configure_notify<T: 'static, F>(&self, xev: &XConfigureEvent, mut callback: F)
@@ -814,7 +678,7 @@ impl EventProcessor {
         callback(&self.target, event);
     }
 
-    fn destroy_notify<T: 'static, F>(&self, xev: &XDestroyWindowEvent, mut callback: F)
+    fn destroy_notify<T: 'static, F>(&mut self, xev: &XDestroyWindowEvent, mut callback: F)
     where
         F: FnMut(&RootAEL, Event<T>),
     {
@@ -826,6 +690,7 @@ impl EventProcessor {
         // In the event that the window's been destroyed without being dropped first, we
         // cleanup again here.
         wt.windows.borrow_mut().remove(&WindowId(window as _));
+        self.dnd.destroyed(&wt.xconn, window);
 
         // Since all XIM stuff needs to happen from the same thread, we destroy the input
         // context here instead of when dropping the window.
@@ -1857,7 +1722,7 @@ impl EventProcessor {
                 .find(|prev_monitor| prev_monitor.name == new_monitor.name)
                 .map(|prev_monitor| prev_monitor.scale_factor);
             if Some(new_monitor.scale_factor) != maybe_prev_scale_factor {
-                for window in wt.windows.borrow().iter().filter_map(|(_, w)| w.upgrade()) {
+                for window in wt.windows.borrow().values().filter_map(|window| window.upgrade()) {
                     window.refresh_dpi_for_monitor(&new_monitor, maybe_prev_scale_factor, |event| {
                         callback(&self.target, event);
                     })

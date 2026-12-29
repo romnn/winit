@@ -413,7 +413,7 @@ impl WindowState {
         }
     }
 
-    /// Whether the compositor said last that nobody sees the window.
+    /// Whether the last configure suspended regular repaints.
     pub fn is_suspended(&self) -> bool {
         self.last_configure
             .as_ref()

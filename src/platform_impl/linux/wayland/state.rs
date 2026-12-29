@@ -288,7 +288,6 @@ impl WindowHandler for WinitState {
             self.windows.get_mut().get_mut(&window_id).expect("got configure for dead window.");
         let mut window_state = window_state.lock().unwrap();
 
-        // The compositor says so when nobody sees the window, such as while it is minimized.
         let is_suspended = configure.state.contains(XdgWindowState::SUSPENDED);
         if window_state.is_suspended() != is_suspended {
             self.events_sink.push_window_event(WindowEvent::Occluded(is_suspended), window_id);
@@ -297,7 +296,6 @@ impl WindowHandler for WinitState {
         // Populate the configure to the window.
         self.window_compositor_updates[pos].resized |=
             window_state.configure(configure, &self.shm, &self.subcompositor_state);
-        drop(window_state);
 
         // NOTE: configure demands wl_surface::commit, however winit doesn't commit on behalf of the
         // users, since it can break a lot of things, thus it'll ask users to redraw instead.

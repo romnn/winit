@@ -90,7 +90,6 @@ atom_manager! {
     XdndFinished,
     XdndTypeList,
     TextUriList: b"text/uri-list",
-    None: b"None",
 
     // Miscellaneous Atoms
     _GTK_THEME_VARIANT,
@@ -113,5 +112,3 @@ impl Index<AtomName> for Atoms {
 }
 
 pub(crate) use AtomName::*;
-// Make sure `None` is still defined.
-pub(crate) use core::option::Option::None;

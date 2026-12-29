@@ -43,8 +43,9 @@ changelog entry.
 ### Added
 
 - On Wayland, add `WindowExtWayland::activate_for_click_in`.
+- On Wayland, implement `FromStr` for `Theme`.
 - On macOS, add `CustomCursorSourceExtMacOS::with_scale_factor`.
-- On Wayland and X11, send `WindowEvent::Occluded` for a window that is minimized.
+- Send `WindowEvent::Occluded` when the compositor suspends a window on Wayland or the window manager minimizes it on X11.
 
 ### Changed
 
@@ -57,6 +58,7 @@ changelog entry.
 - On macOS, a drag of the window no longer drops an aspect ratio that the application has set.
 - On Wayland, take the fine steps of a wheel, as parts of a `MouseScrollDelta::LineDelta`.
 - On X11, report each local file in a drop and send `WindowEvent::DroppedFileRejected` for each other entry.
+- On X11, wait for the file list before completing a drop and report success only if it contains a local file.
 - On X11, mouse scroll button events no longer cause duplicated `WindowEvent::MouseWheel` events.
 - On Windows, report `TouchPhase::Cancelled` when the system takes a touch away, and end each touch once.
 - On Windows, save the placement of a window before it gets fullscreen with the length that `GetWindowPlacement` asks for.

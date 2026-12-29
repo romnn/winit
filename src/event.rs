@@ -180,8 +180,8 @@ pub enum WindowEvent {
     ///
     /// ## Platform-specific
     ///
-    /// - **X11:** Local `file:` URIs produce this event and other entries produce
-    ///   [`DroppedFileRejected`](Self::DroppedFileRejected).
+    /// - **X11:** In a `text/uri-list` drop, local `file:` URIs produce this event and other
+    ///   entries produce [`DroppedFileRejected`](Self::DroppedFileRejected).
     DroppedFile(PathBuf),
 
     /// A dropped entry could not be converted to a local file path.
@@ -408,7 +408,7 @@ pub enum WindowEvent {
     /// - **iOS / Android / X11 / Wayland / Orbital:** Unsupported.
     ThemeChanged(Theme),
 
-    /// The window has been occluded (completely hidden from view).
+    /// The system reports that the window became occluded (`true`) or visible again (`false`).
     ///
     /// This is different to window visibility as it depends on whether the window is closed,
     /// minimised, set invisible, or fully occluded by another window.
@@ -430,8 +430,10 @@ pub enum WindowEvent {
     /// ### Others
     ///
     /// - **Web:** Doesn't take into account CSS [`border`], [`padding`], or [`transform`].
-    /// - **Wayland:** Only where the compositor has version 6 of `xdg_wm_base`.
+    /// - **Wayland:** Reports when the compositor suspends or resumes regular repaints
+    ///   (`xdg_wm_base` version 6 or later).
     /// - **X11:** Emitted only when the combined state (minimized or fully obscured) changes.
+    ///   Screen recorders may still need the window to redraw while occluded.
     /// - **Android / Windows / Orbital:** Unsupported.
     ///
     /// [`border`]: https://developer.mozilla.org/en-US/docs/Web/CSS/border

@@ -51,7 +51,7 @@ mod xsettings;
 pub use util::CustomCursor;
 
 use atoms::*;
-use dnd::{Dnd, DndState};
+use dnd::Dnd;
 use event_processor::{EventProcessor, MAX_MOD_REPLAY_LEN};
 use ime::{Ime, ImeCreationError, ImeReceiver, ImeRequest, ImeSender};
 pub(crate) use monitor::{MonitorHandle, VideoModeHandle};
@@ -178,9 +178,6 @@ impl<T: 'static> EventLoop<T> {
 
         let wm_delete_window = atoms[WM_DELETE_WINDOW];
         let net_wm_ping = atoms[_NET_WM_PING];
-
-        let dnd = Dnd::new(Arc::clone(&xconn))
-            .expect("Failed to call XInternAtoms when initializing drag and drop");
 
         let (ime_sender, ime_receiver) = mpsc::channel();
         let (ime_event_sender, ime_event_receiver) = mpsc::channel();
@@ -313,7 +310,7 @@ impl<T: 'static> EventLoop<T> {
 
         let event_processor = EventProcessor {
             target: root_window_target,
-            dnd,
+            dnd: Dnd::default(),
             devices: Default::default(),
             randr_event_offset,
             ime_receiver,
