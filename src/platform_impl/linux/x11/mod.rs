@@ -653,6 +653,8 @@ impl ActiveEventLoop {
 
     pub fn listen_device_events(&self, allowed: DeviceEvents) {
         self.device_events.set(allowed);
+        // As at the start, `WhenFocused` counts at once and the next change of focus corrects it.
+        self.update_listen_device_events(true);
     }
 
     /// Update the device event based on window focus.
