@@ -72,6 +72,8 @@ pub struct EventProcessor {
     pub xfiltered_modifiers: VecDeque<u8>,
     pub xmodmap: util::ModifierKeymap,
     pub is_composing: bool,
+    /// The last raw motion, until its second copy arrived: its time, device and distance.
+    pub raw_motion: Cell<Option<(xlib::Time, c_int, (f64, f64))>>,
 }
 
 impl EventProcessor {
@@ -1338,6 +1340,13 @@ impl EventProcessor {
         }
 
         if let Some(mouse_delta) = mouse_delta.consume() {
+            // A client that grabs the pointer gets each raw event twice, for its grab and for the root
+            // window. Only that one copy is left out, as a fast mouse can move alike in one millisecond.
+            let motion = Some((xev.time, xev.deviceid, mouse_delta));
+            if self.raw_motion.take() == motion {
+                return;
+            }
+            self.raw_motion.set(motion);
             let event = Event::DeviceEvent {
                 device_id: did,
                 event: DeviceEvent::MouseMotion { delta: mouse_delta },
