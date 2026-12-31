@@ -10,7 +10,12 @@ pub struct Keymap {
 
 impl From<&ffi::XKeymapEvent> for Keymap {
     fn from(event: &ffi::XKeymapEvent) -> Self {
-        Self { keys: event.key_vector.map(|keys| keys as u8) }
+        let mut keymap = Self::default();
+        // Xlib leaves the first byte as it was. No key is in it.
+        for (keys, &down) in keymap.keys.iter_mut().zip(&event.key_vector).skip(1) {
+            *keys = down as u8;
+        }
+        keymap
     }
 }
 
