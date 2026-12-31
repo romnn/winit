@@ -74,6 +74,9 @@ pub struct EventProcessor {
     pub is_composing: bool,
     /// The last raw motion, until its second copy arrived: its time, device and distance.
     pub raw_motion: Cell<Option<(xlib::Time, c_int, (f64, f64))>>,
+    /// The keys that were down when the pointer or the focus last came to a window. The server
+    /// sends them right before the focus itself.
+    pub keymap: util::keys::Keymap,
 }
 
 impl EventProcessor {
@@ -196,6 +199,7 @@ impl EventProcessor {
             xlib::PropertyNotify => self.property_notify(xev.as_ref(), &mut callback),
             xlib::VisibilityNotify => self.visibility_notify(xev.as_ref(), &mut callback),
             xlib::Expose => self.expose(xev.as_ref(), &mut callback),
+            xlib::KeymapNotify => self.keymap = AsRef::<xlib::XKeymapEvent>::as_ref(xev).into(),
             // Note that in compose/pre-edit sequences, we'll always receive KeyRelease events.
             ty @ xlib::KeyPress | ty @ xlib::KeyRelease => {
                 let state = if ty == xlib::KeyPress {
@@ -1151,10 +1155,12 @@ impl EventProcessor {
         let event = Event::WindowEvent { window_id, event: WindowEvent::Focused(true) };
         callback(&self.target, event);
 
-        // Issue key press events for all pressed keys
+        // Issue key press events for the keys that were pressed before. One that came later has an
+        // event of its own.
         Self::handle_pressed_keys(
             &self.target,
             window_id,
+            &self.keymap,
             ElementState::Pressed,
             &mut self.xkb_context,
             &mut callback,
@@ -1212,6 +1218,7 @@ impl EventProcessor {
             Self::handle_pressed_keys(
                 &self.target,
                 window_id,
+                &wt.xconn.query_keymap(),
                 ElementState::Released,
                 &mut self.xkb_context,
                 &mut callback,
@@ -1662,6 +1669,7 @@ impl EventProcessor {
     fn handle_pressed_keys<T: 'static, F>(
         target: &RootAEL,
         window_id: crate::window::WindowId,
+        keymap: &util::keys::Keymap,
         state: ElementState,
         xkb_context: &mut Context,
         callback: &mut F,
@@ -1674,13 +1682,13 @@ impl EventProcessor {
         let window_target = Self::window_target(target);
         let xcb = window_target.xconn.xcb_connection().get_raw_xcb_connection();
 
-        let keymap = match xkb_context.keymap_mut() {
+        let xkb_keymap = match xkb_context.keymap_mut() {
             Some(keymap) => keymap,
             None => return,
         };
 
         // Send the keys using the synthetic state to not alter the main state.
-        let mut xkb_state = match XkbState::new_x11(xcb, keymap) {
+        let mut xkb_state = match XkbState::new_x11(xcb, xkb_keymap) {
             Some(xkb_state) => xkb_state,
             None => return,
         };
@@ -1689,9 +1697,7 @@ impl EventProcessor {
             None => return,
         };
 
-        for keycode in
-            window_target.xconn.query_keymap().into_iter().filter(|k| *k >= KEYCODE_OFFSET)
-        {
+        for keycode in keymap.into_iter().filter(|k| *k >= KEYCODE_OFFSET) {
             let event = key_processor.process_key_event(keycode as u32, state, false);
             let event = Event::WindowEvent {
                 window_id,

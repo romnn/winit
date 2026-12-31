@@ -59,6 +59,7 @@ changelog entry.
 - On Wayland, take the fine steps of a wheel, as parts of a `MouseScrollDelta::LineDelta`.
 - On X11, report when files are dropped and deliver their list or a read failure with the same ID.
 - On X11, wait for the file list before completing a drop and report success only if it contains a local file.
+- On X11, a key that is pressed right after a window gets the focus is no longer reported as a synthetic press first.
 - On X11, mouse scroll button events no longer cause duplicated `WindowEvent::MouseWheel` events.
 - On Windows, report `TouchPhase::Cancelled` when the system takes a touch away, and end each touch once.
 - On Windows, save the placement of a window before it gets fullscreen with the length that `GetWindowPlacement` asks for.

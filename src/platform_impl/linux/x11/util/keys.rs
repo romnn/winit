@@ -3,8 +3,15 @@ use std::slice::Iter;
 
 use super::*;
 
+#[derive(Default)]
 pub struct Keymap {
     keys: [u8; 32],
+}
+
+impl From<&ffi::XKeymapEvent> for Keymap {
+    fn from(event: &ffi::XKeymapEvent) -> Self {
+        Self { keys: event.key_vector.map(|keys| keys as u8) }
+    }
 }
 
 pub struct KeymapIter<'a> {
